@@ -3,6 +3,7 @@ set -eu
 export LC_ALL=C
 config=${1:-/etc/drives-monitor/config.cfg}
 state=${STATE_DIRECTORY:-/var/lib/drives-monitor}
+declare -A DRIVE_LABELS=()
 source "$config"
 
 fail() { echo "$*" >&2; exit 1; }
@@ -10,6 +11,20 @@ fail() { echo "$*" >&2; exit 1; }
 [[ $TARGET_PATH == /* && -d $TARGET_PATH ]] || fail "Missing report directory: $TARGET_PATH"
 [[ $SIZE_REFRESH_INTERVAL =~ ^[1-9][0-9]*[smhd]?$ ]] || fail "Invalid SIZE_REFRESH_INTERVAL"
 [[ $SMART_REFRESH_INTERVAL =~ ^[1-9][0-9]{0,7}$ ]] || fail "Invalid SMART_REFRESH_INTERVAL"
+
+# Resolve display labels once. Measurement continues to use the original path.
+declare -A resolved_labels=() seen_labels=()
+for drive in "${DRIVES[@]}"; do
+    [[ -n $drive ]] || fail "Empty drive path"
+    label=${drive##*/}
+    [[ $drive != / ]] || label=root
+    label=${DRIVE_LABELS["$drive"]-$label}
+    [[ $label =~ ^[a-zA-Z0-9._+-]+$ ]] || fail "Invalid drive label for $drive: $label"
+    label_key=${label,,}
+    [[ -z ${seen_labels[$label_key]+x} ]] || fail "Duplicate drive label: $label"
+    seen_labels["$label_key"]=1
+    resolved_labels["$drive"]=$label
+done
 mkdir -p "$state"
 last=0
 health=0
@@ -58,9 +73,7 @@ publish() {
     local usage drive value label bars summary="" name previous="" temp
     usage=$(df --output=source,pcent)
     for drive in "${DRIVES[@]}"; do
-        label=${drive##*/}
-        [[ $drive != / ]] || label=root
-        [[ $label =~ ^[a-zA-Z0-9._+-]+$ ]] || fail "Invalid drive label: $drive"
+        label=${resolved_labels["$drive"]}
         value=$(usage_for "$drive") || value=""
         if [[ $value =~ ^[0-9]+%$ ]]; then
             value=${value%?}

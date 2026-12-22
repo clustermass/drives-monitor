@@ -33,6 +33,7 @@ case "$1" in
             exit
         fi
         printf '/dev/sdb10 90%%\n/dev/sdb1 0%%\n/dev/sdc1 100%%\n';;
+    --output=pcent) printf "Use%%\n0%%\n";;
     -k) printf "Size Avail\n100 40\n";;
     *) echo "mock df";;
 esac
@@ -57,4 +58,43 @@ echo 'PHYSICALLY_MOUNTED_DRIVES=(/)' >> "$cfg"
 [[ $("$lib/smb-reporter.sh" ./) == "100 40" ]]
 echo "PHYSICALLY_MOUNTED_DRIVES=('$tmp/output')" >> "$cfg"
 if "$lib/smb-reporter.sh" ./; then exit 1; fi
+# Test short labels with stable paths. All mount/df calls here are mocked.
+cat > "$tmp/mountpoint" <<'MOCK'
+#!/bin/bash
+exit 0
+MOCK
+chmod +x "$tmp/mountpoint"
+cat >> "$cfg" <<'CONFIG'
+DRIVES=("/" "/mnt/very_long_archive_volume_model_ABC" "/mnt/very_long_photos_volume_model_DEF" "/mnt/very_long_media_volume_model_GHI" "/mnt/very_long_software_volume_model_JKL" "/mnt/very_long_music_volume_model_MNO")
+SMART_ENABLED_DRIVES=()
+declare -A DRIVE_LABELS=()
+CONFIG
+run
+[[ -f "$tmp/output/drives-monitor.txt" ]]
+grep -Fq 'very_long_archive_volume_model_ABC(' "$tmp/output/drives-monitor.txt"
+cat >> "$cfg" <<'CONFIG'
+declare -A DRIVE_LABELS=(
+    ["/mnt/very_long_archive_volume_model_ABC"]="ABC"
+    ["/mnt/very_long_photos_volume_model_DEF"]="DEF"
+    ["/mnt/very_long_media_volume_model_GHI"]="GHI"
+    ["/mnt/very_long_software_volume_model_JKL"]="JKL"
+    ["/mnt/very_long_music_volume_model_MNO"]="MNO"
+)
+PHYSICALLY_MOUNTED_DRIVES=(/)
+CONFIG
+run
+files=("$tmp/output/"*)
+[[ ${#files[@]} == 1 && ${files[0]##*/} == 'root(∙∙∙∙∙∙∙∙) ABC(∙∙∙∙∙∙∙∙) DEF(∙∙∙∙∙∙∙∙) GHI(∙∙∙∙∙∙∙∙) JKL(∙∙∙∙∙∙∙∙) MNO(∙∙∙∙∙∙∙∙).txt' ]]
+[[ $("$lib/smb-reporter.sh" ./) == "100 40" ]]
+
+# Reject invalid and ambiguous labels before running SMART or publishing.
+echo 'DRIVE_LABELS["/mnt/very_long_archive_volume_model_ABC"]="bad/name"' >> "$cfg"
+if run 2>"$tmp/label-error"; then exit 1; fi
+grep -q 'Invalid drive label' "$tmp/label-error"
+echo 'DRIVE_LABELS["/mnt/very_long_archive_volume_model_ABC"]="def"' >> "$cfg"
+if run 2>"$tmp/label-error"; then exit 1; fi
+grep -q 'Duplicate drive label' "$tmp/label-error"
+echo 'DRIVE_LABELS["/mnt/very_long_archive_volume_model_ABC"]=""' >> "$cfg"
+if run 2>"$tmp/label-error"; then exit 1; fi
+grep -q 'Invalid drive label' "$tmp/label-error"
 echo "Smoke tests passed"

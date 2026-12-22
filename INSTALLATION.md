@@ -46,6 +46,12 @@ Series  -> sdc1 -> /mnt/video/Series"
   `df` such as `sdb1` or `/dev/mapper/vg-data`. Labels use the last path
   component and accept ASCII letters, digits, dots, underscores, plus and
   minus signs. Prefer stable mount paths when disk names may change.
+- Set optional `DRIVE_LABELS` to map exact `DRIVES` entries to short display
+  labels. This changes only the report name and summary, not disk lookup.
+  Labels must be unique ignoring case, nonempty, and use the ASCII
+  characters above. Without an alias, the original basename (or `root`)
+  is retained. Short labels help keep the report filename under 255 bytes.
+  Keep the `declare -A` in the configuration because Samba also sources it.
 - For SMART use whole disks such as `sdb`, not partitions like `sdb1`.
   Leave the array empty to disable checks. The interval is in minutes
   (4320 = three days). The report interval accepts positive integers
@@ -56,6 +62,22 @@ Series  -> sdc1 -> /mnt/video/Series"
   add `RequiresMountsFor=/your/report/path` under `[Unit]` via
   `sudo systemctl edit drives-monitor`. Remove old reports manually
   when switching directories.
+
+### Optional short labels
+
+```bash
+DRIVES=("/" "/mnt/large-archive" "/mnt/photos")
+declare -A DRIVE_LABELS=(
+    ["/"]="OS"
+    ["/mnt/large-archive"]="ARC"
+    ["/mnt/photos"]="PHT"
+)
+```
+
+The stable mount paths are still used for usage checks, while the filename
+contains OS, ARC and PHT. An omitted entry retains its normal label.
+If the generated filename still exceeds 255 bytes, the report falls back to
+`drives-monitor.txt` with the indicators inside.
 
 ## Map shares to disks and folders
 

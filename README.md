@@ -14,6 +14,9 @@ Each bar has eight positions. The first seven cover 12 percentage points each.
 The eighth lights up above 84%. An empty bar means 0% used.
 `[--err!--]` means the filesystem could not be identified or measured.
 
+Optional `DRIVE_LABELS` let you use short names such as OS, ARC and PHT
+without changing the stable mount paths used for disk measurements.
+
 Optional SMART monitoring replaces the normal filename with
 `_!___CHECK_DRIVES_SMART___!_.txt` if a disk fails its health check or the
 result is unavailable. A separate Samba helper can report combined capacity

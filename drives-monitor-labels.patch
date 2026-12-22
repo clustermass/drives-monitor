@@ -1,0 +1,172 @@
+diff --git a/INSTALLATION.md b/INSTALLATION.md
+index 6fbb25f..a719a04 100644
+--- a/INSTALLATION.md
++++ b/INSTALLATION.md
+@@ -46,6 +46,12 @@ Series  -> sdc1 -> /mnt/video/Series"
+   `df` such as `sdb1` or `/dev/mapper/vg-data`. Labels use the last path
+   component and accept ASCII letters, digits, dots, underscores, plus and
+   minus signs. Prefer stable mount paths when disk names may change.
++- Set optional `DRIVE_LABELS` to map exact `DRIVES` entries to short display
++  labels. This changes only the report name and summary, not disk lookup.
++  Labels must be unique ignoring case, nonempty, and use the ASCII
++  characters above. Without an alias, the original basename (or `root`)
++  is retained. Short labels help keep the report filename under 255 bytes.
++  Keep the `declare -A` in the configuration because Samba also sources it.
+ - For SMART use whole disks such as `sdb`, not partitions like `sdb1`.
+   Leave the array empty to disable checks. The interval is in minutes
+   (4320 = three days). The report interval accepts positive integers
+@@ -57,6 +63,22 @@ Series  -> sdc1 -> /mnt/video/Series"
+   `sudo systemctl edit drives-monitor`. Remove old reports manually
+   when switching directories.
+ 
++### Optional short labels
++
++```bash
++DRIVES=("/" "/mnt/large-archive" "/mnt/photos")
++declare -A DRIVE_LABELS=(
++    ["/"]="OS"
++    ["/mnt/large-archive"]="ARC"
++    ["/mnt/photos"]="PHT"
++)
++```
++
++The stable mount paths are still used for usage checks, while the filename
++contains OS, ARC and PHT. An omitted entry retains its normal label.
++If the generated filename still exceeds 255 bytes, the report falls back to
++`drives-monitor.txt` with the indicators inside.
++
+ ## Map shares to disks and folders
+ 
+ Use `FOLDERS_INFO` to list one Samba share per line inside the quoted string.
+diff --git a/README.md b/README.md
+index a9e8325..ef812c4 100644
+--- a/README.md
++++ b/README.md
+@@ -14,6 +14,9 @@ Each bar has eight positions. The first seven cover 12 percentage points each.
+ The eighth lights up above 84%. An empty bar means 0% used.
+ `[--err!--]` means the filesystem could not be identified or measured.
+ 
++Optional `DRIVE_LABELS` let you use short names such as OS, ARC and PHT
++without changing the stable mount paths used for disk measurements.
++
+ Optional SMART monitoring replaces the normal filename with
+ `_!___CHECK_DRIVES_SMART___!_.txt` if a disk fails its health check or the
+ result is unavailable. A separate Samba helper can report combined capacity
+diff --git a/config.example.cfg b/config.example.cfg
+index b681162..c593204 100644
+--- a/config.example.cfg
++++ b/config.example.cfg
+@@ -1,6 +1,13 @@
+ # Trusted Bash configuration. Keep writable only by root.
+ # Exact mount points or device names such as sdb1 and /dev/mapper/vg-data.
+ DRIVES=("/")
++# Optional short display labels, keyed by the exact entries in DRIVES.
++# Use unique, case-insensitive ASCII labels (letters, digits, . _ + -).
++# Entries without a label retain their usual basename (root for /).
++declare -A DRIVE_LABELS=(
++    # ["/"]="OS"
++    # ["/mnt/photos"]="PHT"
++)
+ TARGET_PATH=/var/lib/drives-monitor/reports
+ SIZE_REFRESH_INTERVAL=60s
+ # Static share -> disk -> folder map printed in every report.
+diff --git a/drives-monitor.sh b/drives-monitor.sh
+index bbbbd9f..bd43b14 100755
+--- a/drives-monitor.sh
++++ b/drives-monitor.sh
+@@ -3,6 +3,7 @@ set -eu
+ export LC_ALL=C
+ config=${1:-/etc/drives-monitor/config.cfg}
+ state=${STATE_DIRECTORY:-/var/lib/drives-monitor}
++declare -A DRIVE_LABELS=()
+ source "$config"
+ 
+ fail() { echo "$*" >&2; exit 1; }
+@@ -10,6 +11,20 @@ fail() { echo "$*" >&2; exit 1; }
+ [[ $TARGET_PATH == /* && -d $TARGET_PATH ]] || fail "Missing report directory: $TARGET_PATH"
+ [[ $SIZE_REFRESH_INTERVAL =~ ^[1-9][0-9]*[smhd]?$ ]] || fail "Invalid SIZE_REFRESH_INTERVAL"
+ [[ $SMART_REFRESH_INTERVAL =~ ^[1-9][0-9]{0,7}$ ]] || fail "Invalid SMART_REFRESH_INTERVAL"
++
++# Resolve display labels once. Measurement continues to use the original path.
++declare -A resolved_labels=() seen_labels=()
++for drive in "${DRIVES[@]}"; do
++    [[ -n $drive ]] || fail "Empty drive path"
++    label=${drive##*/}
++    [[ $drive != / ]] || label=root
++    label=${DRIVE_LABELS["$drive"]-$label}
++    [[ $label =~ ^[a-zA-Z0-9._+-]+$ ]] || fail "Invalid drive label for $drive: $label"
++    label_key=${label,,}
++    [[ -z ${seen_labels[$label_key]+x} ]] || fail "Duplicate drive label: $label"
++    seen_labels["$label_key"]=1
++    resolved_labels["$drive"]=$label
++done
+ mkdir -p "$state"
+ last=0
+ health=0
+@@ -58,9 +73,7 @@ publish() {
+     local usage drive value label bars summary="" name previous="" temp
+     usage=$(df --output=source,pcent)
+     for drive in "${DRIVES[@]}"; do
+-        label=${drive##*/}
+-        [[ $drive != / ]] || label=root
+-        [[ $label =~ ^[a-zA-Z0-9._+-]+$ ]] || fail "Invalid drive label: $drive"
++        label=${resolved_labels["$drive"]}
+         value=$(usage_for "$drive") || value=""
+         if [[ $value =~ ^[0-9]+%$ ]]; then
+             value=${value%?}
+diff --git a/tests/smoke.sh b/tests/smoke.sh
+index f59d23e..c6c2fd8 100644
+--- a/tests/smoke.sh
++++ b/tests/smoke.sh
+@@ -33,6 +33,7 @@ case "$1" in
+             exit
+         fi
+         printf '/dev/sdb10 90%%\n/dev/sdb1 0%%\n/dev/sdc1 100%%\n';;
++    --output=pcent) printf "Use%%\n0%%\n";;
+     -k) printf "Size Avail\n100 40\n";;
+     *) echo "mock df";;
+ esac
+@@ -57,4 +58,43 @@ echo 'PHYSICALLY_MOUNTED_DRIVES=(/)' >> "$cfg"
+ [[ $("$lib/smb-reporter.sh" ./) == "100 40" ]]
+ echo "PHYSICALLY_MOUNTED_DRIVES=('$tmp/output')" >> "$cfg"
+ if "$lib/smb-reporter.sh" ./; then exit 1; fi
++# Test short labels with stable paths. All mount/df calls here are mocked.
++cat > "$tmp/mountpoint" <<'MOCK'
++#!/bin/bash
++exit 0
++MOCK
++chmod +x "$tmp/mountpoint"
++cat >> "$cfg" <<'CONFIG'
++DRIVES=("/" "/mnt/very_long_archive_volume_model_ABC" "/mnt/very_long_photos_volume_model_DEF" "/mnt/very_long_media_volume_model_GHI" "/mnt/very_long_software_volume_model_JKL" "/mnt/very_long_music_volume_model_MNO")
++SMART_ENABLED_DRIVES=()
++declare -A DRIVE_LABELS=()
++CONFIG
++run
++[[ -f "$tmp/output/drives-monitor.txt" ]]
++grep -Fq 'very_long_archive_volume_model_ABC(' "$tmp/output/drives-monitor.txt"
++cat >> "$cfg" <<'CONFIG'
++declare -A DRIVE_LABELS=(
++    ["/mnt/very_long_archive_volume_model_ABC"]="ABC"
++    ["/mnt/very_long_photos_volume_model_DEF"]="DEF"
++    ["/mnt/very_long_media_volume_model_GHI"]="GHI"
++    ["/mnt/very_long_software_volume_model_JKL"]="JKL"
++    ["/mnt/very_long_music_volume_model_MNO"]="MNO"
++)
++PHYSICALLY_MOUNTED_DRIVES=(/)
++CONFIG
++run
++files=("$tmp/output/"*)
++[[ ${#files[@]} == 1 && ${files[0]##*/} == 'root(∙∙∙∙∙∙∙∙) ABC(∙∙∙∙∙∙∙∙) DEF(∙∙∙∙∙∙∙∙) GHI(∙∙∙∙∙∙∙∙) JKL(∙∙∙∙∙∙∙∙) MNO(∙∙∙∙∙∙∙∙).txt' ]]
++[[ $("$lib/smb-reporter.sh" ./) == "100 40" ]]
++
++# Reject invalid and ambiguous labels before running SMART or publishing.
++echo 'DRIVE_LABELS["/mnt/very_long_archive_volume_model_ABC"]="bad/name"' >> "$cfg"
++if run 2>"$tmp/label-error"; then exit 1; fi
++grep -q 'Invalid drive label' "$tmp/label-error"
++echo 'DRIVE_LABELS["/mnt/very_long_archive_volume_model_ABC"]="def"' >> "$cfg"
++if run 2>"$tmp/label-error"; then exit 1; fi
++grep -q 'Duplicate drive label' "$tmp/label-error"
++echo 'DRIVE_LABELS["/mnt/very_long_archive_volume_model_ABC"]=""' >> "$cfg"
++if run 2>"$tmp/label-error"; then exit 1; fi
++grep -q 'Invalid drive label' "$tmp/label-error"
+ echo "Smoke tests passed"
