@@ -10,6 +10,9 @@ Open the file for a timestamp, a share-to-disk map and a filesystem table.
 root(II∙∙∙∙∙∙) sdb1(IIIIII∙∙) sdc1(IIIIIIII).txt
 ```
 
+<img width="810" height="202" alt="image" src="https://github.com/user-attachments/assets/30b7d12f-3726-406f-89ce-b13834e2a840" />
+
+
 Each bar has eight positions. The first seven cover 12 percentage points each.
 The eighth lights up above 84%. An empty bar means 0% used.
 `[--err!--]` means the filesystem could not be identified or measured.
