@@ -1,0 +1,17 @@
+[Unit]
+Description=Disk usage reports and SMART health monitoring
+After=local-fs.target remote-fs.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/drives-monitor/drives-monitor.sh
+StateDirectory=drives-monitor
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=yes
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target
